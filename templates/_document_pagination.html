@@ -160,7 +160,7 @@
         var padLeft = parseFloat(style.paddingLeft) || 0;
         var padRight = parseFloat(style.paddingRight) || 0;
 
-        for (var page = 1; page < pageCount; page++) {
+        for (var page = 2; page < pageCount; page++) {
             var clone = footer.cloneNode(true);
             clone.classList.add('pdf-page-footer');
             clone.removeAttribute('id');
@@ -179,6 +179,24 @@
                 addPageNumber(clone, page, pageCount);
             }
             el.appendChild(clone);
+        }
+
+        if (pageCount > 1) {
+            var numberTop = A4_HEIGHT_PX - FOOTER_SAFE_GAP - bottomPadding - 14;
+            var sample = footer.querySelector('.pdf-page-number');
+            if (sample) {
+                numberTop = sample.getBoundingClientRect().top - el.getBoundingClientRect().top
+                    - (pageCount - 1) * A4_HEIGHT_PX;
+            }
+            var firstNumber = document.createElement('div');
+            firstNumber.className = 'pdf-page-number pdf-first-page-number';
+            firstNumber.textContent = '1/' + pageCount;
+            firstNumber.style.position = 'absolute';
+            firstNumber.style.top = Math.max(0, numberTop) + 'px';
+            firstNumber.style.left = padLeft + 'px';
+            firstNumber.style.right = padRight + 'px';
+            firstNumber.style.textAlign = 'right';
+            el.appendChild(firstNumber);
         }
     }
 

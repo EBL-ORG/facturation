@@ -233,6 +233,11 @@
 
         .picker { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; padding: 12px; background: #f0f7ff; border: 1px solid #bfdbfe; border-radius: 10px; }
         .picker select { flex: 1; min-width: 220px; padding: 10px 12px; border: 1px solid #93c5fd; border-radius: 7px; font: inherit; background: #fff; }
+        .picker-list { flex: 2 1 440px; max-height: 170px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; padding: 6px; border: 1px solid #bfdbfe; border-radius: 8px; background: #fff; }
+        .picker-option { display: flex; align-items: flex-start; gap: 7px; padding: 6px 8px; border: 1px solid #dbeafe; border-radius: 6px; cursor: pointer; font-size: 12px; line-height: 1.35; color: #1e3a8a; }
+        .picker-option:hover { background: #eff6ff; border-color: #93c5fd; }
+        .picker-option input { flex: 0 0 auto; margin-top: 2px; accent-color: #2563eb; }
+        .picker-option[hidden] { display: none !important; }
         .picker input[type="search"] { flex: 1; min-width: 180px; padding: 10px 12px; border: 1px solid #93c5fd; border-radius: 7px; font: inherit; background: #fff; outline: none; }
         .picker input[type="search"]:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.1); }
         .btn-pick { background: #2563eb; color: #fff; border: none; border-radius: 7px; padding: 10px 16px; font-weight: bold; cursor: pointer; }
@@ -664,13 +669,17 @@
                 </table>
                 <div class="picker no-print">
                     <input id="service-picker-filter" type="search" placeholder="Filtrer un service (nom ou référence)…" oninput="filterServiceOptions()" aria-label="Filtrer les services">
-                    <select id="service-picker">
-                        <option value="">— Choisir un service du catalogue —</option>
+                    <div id="service-picker-list" class="picker-list">
                         {% for sv in services %}
-                        <option value="{{ sv.id }}" data-name="{{ sv.name|e }}" data-reference="{{ sv.reference|e }}" data-details="{{ sv.details|e }}" data-price="{{ sv.price or 0 }}" data-search="{{ ((sv.reference or '') ~ ' ' ~ sv.name)|e }}">{% if sv.reference %}[{{ sv.reference }}] {% endif %}{{ sv.name }}{% if sv.price %} — {{ '%.2f'|format(sv.price) }} DA{% endif %}</option>
+                        <label class="picker-option" data-search="{{ ((sv.reference or '') ~ ' ' ~ sv.name)|e }}"
+                               data-name="{{ sv.name|e }}" data-reference="{{ sv.reference|e }}"
+                               data-details="{{ sv.details|e }}" data-price="{{ sv.price or 0 }}">
+                            <input type="checkbox" value="{{ sv.id }}">
+                            <span>{% if sv.reference %}[{{ sv.reference }}] {% endif %}{{ sv.name }}{% if sv.price %} — {{ '%.2f'|format(sv.price) }} DA{% endif %}</span>
+                        </label>
                         {% endfor %}
-                    </select>
-                    <button type="button" class="btn-pick" onclick="addFromCatalogue()">+ Ajouter ce service</button>
+                    </div>
+                    <button type="button" class="btn-pick" onclick="addFromCatalogue()">+ Ajouter la sélection</button>
                     <a href="/services" class="pick-link">Gérer les services</a>
                 </div>
                 <button type="button" class="btn-add-line" onclick="addLine()">+ Ajouter une ligne vide</button>
@@ -891,29 +900,27 @@ function addLine(service = '', details = '', prix = '', reference = '') {
 
 function filterServiceOptions() {
     const input = document.getElementById('service-picker-filter');
-    const sel = document.getElementById('service-picker');
-    if (!input || !sel) return;
+    const list = document.getElementById('service-picker-list');
+    if (!input || !list) return;
     const q = (input.value || '').trim().toLowerCase();
-    [...sel.options].forEach(o => {
-        if (!o.value) return;
-        const match = !q || (o.dataset.search || o.textContent.toLowerCase()).indexOf(q) !== -1;
-        o.hidden = !match;
-        o.disabled = !match;
+    list.querySelectorAll('.picker-option').forEach(o => {
+        o.hidden = !!q && (o.dataset.search || '').indexOf(q) === -1;
     });
-    if (sel.selectedIndex > 0 && sel.options[sel.selectedIndex].hidden) sel.value = '';
 }
 
 function addFromCatalogue() {
-    const sel = document.getElementById('service-picker');
-    const o = sel.selectedOptions[0];
-    if (!o || !o.value) { showToast('Choisissez un service', 'error'); return; }
-    // drop untouched empty lines so the picked service takes their place
+    const list = document.getElementById('service-picker-list');
+    const chosen = list ? [...list.querySelectorAll('input[type="checkbox"]:checked')]
+        .map(box => box.closest('.picker-option')) : [];
+    if (!chosen.length) { showToast('Choisissez au moins un service', 'error'); return; }
     document.querySelectorAll('#lines-body tr').forEach(tr => {
         const v = [...tr.querySelectorAll('textarea,input')].map(x => x.value.trim()).join('');
         if (!v) tr.remove();
     });
-    addLine(o.dataset.name, o.dataset.details, parseFloat(o.dataset.price) || '', o.dataset.reference || '');
-    sel.value = '';
+    chosen.forEach(o => {
+        addLine(o.dataset.name, o.dataset.details, parseFloat(o.dataset.price) || '', o.dataset.reference || '');
+    });
+    list.querySelectorAll('input[type="checkbox"]:checked').forEach(box => { box.checked = false; });
     refresh();
 }
 

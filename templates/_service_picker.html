@@ -1,60 +1,77 @@
 <style>
-    .service-picker { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 auto 14px; max-width: 210mm; padding: 12px 14px; background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 10px; font-family: Arial, sans-serif; font-size: 13px; }
-    .service-picker label { font-weight: bold; color: #4c1d95; }
-    .service-picker select { flex: 1; min-width: 240px; padding: 9px 12px; border: 1px solid #c4b5fd; border-radius: 7px; font: inherit; background: #fff; }
-    .service-picker input { flex: 1; min-width: 180px; padding: 9px 12px; border: 1px solid #c4b5fd; border-radius: 7px; font: inherit; background: #fff; outline: none; }
-    .service-picker input:focus { border-color: #7c3aed; box-shadow: 0 0 0 3px rgba(124,58,237,.12); }
-    .service-picker a { font-size: 12px; color: #6d28d9; }
+    .service-picker { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; margin: 0 auto 14px; max-width: 210mm; padding: 12px 14px; background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 10px; font-family: Arial, sans-serif; font-size: 13px; }
+    .service-picker label.service-picker-title { font-weight: bold; color: #4c1d95; padding-top: 10px; }
+    .service-picker input[type="search"] { flex: 1 1 220px; min-width: 180px; padding: 9px 12px; border: 1px solid #c4b5fd; border-radius: 7px; font: inherit; background: #fff; outline: none; }
+    .service-picker input[type="search"]:focus { border-color: #7c3aed; box-shadow: 0 0 0 3px rgba(124,58,237,.12); }
+    .service-picker-list { flex: 2 1 440px; max-height: 170px; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; padding: 6px; border: 1px solid #ddd6fe; border-radius: 8px; background: #fff; }
+    .svc-option { display: flex; align-items: flex-start; gap: 7px; padding: 6px 8px; border: 1px solid #ede9fe; border-radius: 6px; cursor: pointer; font-weight: normal; color: #312e81; font-size: 12px; line-height: 1.35; }
+    .svc-option:hover { background: #f5f3ff; border-color: #c4b5fd; }
+    .svc-option input { flex: 0 0 auto; margin-top: 2px; accent-color: #6d28d9; }
+    .svc-option[hidden] { display: none !important; }
+    .service-picker button { padding: 9px 14px; border: none; border-radius: 7px; background: #6d28d9; color: #fff; font: inherit; font-weight: bold; cursor: pointer; }
+    .service-picker button:hover { background: #5b21b6; }
+    .service-picker a { font-size: 12px; color: #6d28d9; padding-top: 10px; }
     @media print { .service-picker { display: none !important; } }
 </style>
 <div class="service-picker no-print" id="service-picker" {% if readonly and not (auto_edit | default(false)) %}style="display:none"{% endif %}>
-    <label for="service-picker-select">&#128295; Service</label>
+    <label class="service-picker-title">&#128295; Services</label>
     <input id="service-picker-filter" type="search" placeholder="Filtrer un service (nom ou référence)…" oninput="filterServiceOptions()" aria-label="Filtrer les services">
-    <select id="service-picker-select" onchange="pickService(this.value)">
-        <option value="">— Choisir un service du catalogue (ajoute une ligne) —</option>
-    </select>
+    <div id="service-picker-list" class="service-picker-list"></div>
+    <button type="button" onclick="pickServices()">+ Ajouter la sélection</button>
     <a href="/services">Gérer les services</a>
 </div>
 <script>
 (function () {
     var SERVICES = [];
-    var sel = document.getElementById('service-picker-select');
-    if (!sel) return;
+    var list = document.getElementById('service-picker-list');
+    if (!list) return;
 
-    fetch('/api/services').then(function (r) { return r.ok ? r.json() : []; }).then(function (list) {
-        SERVICES = list;
-        list.forEach(function (s) {
-            var o = document.createElement('option');
-            o.value = s.id;
-            o.dataset.search = ((s.reference || '') + ' ' + (s.name || '')).toLowerCase();
-            o.textContent = (s.reference ? '[' + s.reference + '] ' : '')
-                + s.name
+    fetch('/api/services').then(function (r) { return r.ok ? r.json() : []; }).then(function (items) {
+        SERVICES = items;
+        items.forEach(function (s) {
+            var label = document.createElement('label');
+            label.className = 'svc-option';
+            label.dataset.search = ((s.reference || '') + ' ' + (s.name || '')).toLowerCase();
+            var box = document.createElement('input');
+            box.type = 'checkbox';
+            box.value = s.id;
+            var text = document.createElement('span');
+            text.textContent = (s.reference ? '[' + s.reference + '] ' : '') + s.name
                 + (s.price ? ' — ' + Number(s.price).toFixed(2) + ' DA' : '');
-            sel.appendChild(o);
+            label.appendChild(box);
+            label.appendChild(text);
+            list.appendChild(label);
         });
         filterServiceOptions();
     }).catch(function () {});
 
     window.filterServiceOptions = function () {
         var input = document.getElementById('service-picker-filter');
-        if (!input || !sel) return;
+        if (!input) return;
         var q = (input.value || '').trim().toLowerCase();
-        Array.prototype.slice.call(sel.options).forEach(function (o) {
-            if (!o.value) return;
-            var match = !q || (o.dataset.search || o.textContent.toLowerCase()).indexOf(q) !== -1;
-            o.hidden = !match;
-            o.disabled = !match;
+        Array.prototype.slice.call(list.querySelectorAll('.svc-option')).forEach(function (o) {
+            o.hidden = !!q && (o.dataset.search || '').indexOf(q) === -1;
         });
-        if (sel.selectedIndex > 0 && sel.options[sel.selectedIndex].hidden) sel.value = '';
+    };
+
+    function findService(id) {
+        return SERVICES.filter(function (s) { return String(s.id) === String(id); })[0];
+    }
+
+    window.pickServices = function () {
+        if (typeof window.addServiceToDocument !== 'function') return;
+        var picked = Array.prototype.slice.call(list.querySelectorAll('input[type="checkbox"]:checked'))
+            .map(function (box) { return findService(box.value); })
+            .filter(function (s) { return !!s; });
+        picked.forEach(function (s) { window.addServiceToDocument(s); });
+        list.querySelectorAll('input[type="checkbox"]:checked').forEach(function (box) {
+            box.checked = false;
+        });
     };
 
     window.pickService = function (id) {
-        var s = SERVICES.filter(function (x) { return String(x.id) === String(id); })[0];
-        if (!s) return;
-        if (typeof window.addServiceToDocument === 'function') {
-            window.addServiceToDocument(s);
-        }
-        sel.value = '';
+        var s = findService(id);
+        if (s && typeof window.addServiceToDocument === 'function') window.addServiceToDocument(s);
     };
 })();
 </script>
