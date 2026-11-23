@@ -14,12 +14,13 @@
 
     .invoice.pdf-mode {
         display: block;
+        position: relative;
     }
     .invoice.pdf-mode .footer-spacer {
         display: none !important;
     }
-    .invoice.pdf-mode.multi-page .footer,
-    .invoice.pdf-mode.multi-page .inv-footer {
+    .invoice.pdf-mode .footer,
+    .invoice.pdf-mode .inv-footer {
         margin-top: var(--pdf-footer-push, 0px) !important;
         break-inside: avoid;
         page-break-inside: avoid;
@@ -92,13 +93,157 @@
             page-break-inside: avoid;
         }
     }
+
+    .invoice.pdf-mode.multi-page .pdf-page-footer,
+    .invoice.pdf-mode .pdf-page-footer {
+        position: absolute !important;
+        margin-top: 0 !important;
+        background: #fff;
+        z-index: 5;
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+    .pdf-page-spacer { break-inside: avoid; page-break-inside: avoid; }
+    .pdf-page-spacer td { border: none !important; padding: 0 !important; }
+    .pdf-page-number {
+        margin-left: auto !important;
+        flex-shrink: 0;
+        align-self: center;
+        white-space: nowrap;
+        font-size: 9px;
+        font-weight: 700;
+        color: #1B3A5F;
+    }
+    .pdf-compact .pdf-page-number { font-size: 8px !important; }
+
+    .pdf-print-footer { display: none; }
+    @media print {
+        .pdf-print-footer {
+            display: flex !important;
+            position: fixed !important;
+            bottom: 0;
+            margin: 0 !important;
+            background: #fff;
+            z-index: 99;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+        .invoice.pdf-print > .footer,
+        .invoice.pdf-print > .inv-footer { display: none !important; }
+    }
 </style>
 <script>
 (function () {
     var A4_HEIGHT_PX = 1122;
     var TOLERANCE = 8;
     var FOOTER_SAFE_GAP = 12;
-    var FOOTER_LAYOUT_ADJUST = 50;
+    var FOOTER_LAYOUT_ADJUST = 0;
+
+    function clearPageDecorations(el) {
+        if (!el) return;
+        var nodes = el.querySelectorAll('.pdf-page-footer, .pdf-page-number');
+        for (var i = 0; i < nodes.length; i++) {
+            nodes[i].parentNode.removeChild(nodes[i]);
+        }
+    }
+
+    function addPageNumber(footer, pageIndex, pageCount) {
+        var number = document.createElement('div');
+        number.className = 'pdf-page-number';
+        number.textContent = pageIndex + '/' + pageCount;
+        footer.appendChild(number);
+        return number;
+    }
+
+    function addRepeatedFooters(el, footer, pageCount, footerHeight, bottomPadding) {
+        var style = window.getComputedStyle(el);
+        var padLeft = parseFloat(style.paddingLeft) || 0;
+        var padRight = parseFloat(style.paddingRight) || 0;
+
+        for (var page = 1; page < pageCount; page++) {
+            var clone = footer.cloneNode(true);
+            clone.classList.add('pdf-page-footer');
+            clone.removeAttribute('id');
+            clone.setAttribute('aria-hidden', 'true');
+            var ids = clone.querySelectorAll('[id]');
+            for (var i = 0; i < ids.length; i++) ids[i].removeAttribute('id');
+            clone.style.top = Math.max(0, page * A4_HEIGHT_PX - FOOTER_SAFE_GAP
+                - FOOTER_LAYOUT_ADJUST - footerHeight - bottomPadding) + 'px';
+            clone.style.left = padLeft + 'px';
+            clone.style.right = padRight + 'px';
+            clone.style.width = 'auto';
+            var number = clone.querySelector('.pdf-page-number');
+            if (number) {
+                number.textContent = page + '/' + pageCount;
+            } else {
+                addPageNumber(clone, page, pageCount);
+            }
+            el.appendChild(clone);
+        }
+    }
+
+    function clearSpacers(el) {
+        var nodes = el.querySelectorAll('.pdf-page-spacer');
+        for (var i = 0; i < nodes.length; i++) {
+            nodes[i].parentNode.removeChild(nodes[i]);
+        }
+    }
+
+    function flowUnits(el) {
+        var all = el.querySelectorAll('tr, .inv-main > div, .inv-main > table,'
+            + ' .totals-section, .terms-section, .signature-section, .summary-section');
+        var units = [];
+        for (var i = 0; i < all.length; i++) {
+            var node = all[i];
+            if (node.closest('.inv-header, .footer, .inv-footer, .pdf-page-footer')) continue;
+            if (node.querySelector('tr, .inv-main > div, .inv-main > table,'
+                + ' .totals-section, .terms-section, .signature-section, .summary-section')) continue;
+            units.push(node);
+        }
+        return units;
+    }
+
+    function insertSpacerBefore(target, height) {
+        var spacer;
+        if (target.tagName === 'TR') {
+            spacer = document.createElement('tr');
+            var cell = document.createElement('td');
+            cell.colSpan = target.cells.length || 1;
+            var inner = document.createElement('div');
+            inner.style.height = Math.round(height) + 'px';
+            cell.appendChild(inner);
+            spacer.appendChild(cell);
+        } else {
+            spacer = document.createElement('div');
+            spacer.style.height = Math.round(height) + 'px';
+        }
+        spacer.className = 'pdf-page-spacer';
+        target.parentNode.insertBefore(spacer, target);
+    }
+
+    function insertPageSpacers(el, pageCount, padTop, padBottom, footerHeight) {
+        for (var page = 1; page < pageCount; page++) {
+            var limit = page * A4_HEIGHT_PX - FOOTER_SAFE_GAP - footerHeight - padBottom;
+            var elTop = el.getBoundingClientRect().top;
+            var units = flowUnits(el);
+            var target = null;
+            var targetTop = 0;
+            for (var i = 0; i < units.length; i++) {
+                var rect = units[i].getBoundingClientRect();
+                var top = rect.top - elTop;
+                var bottom = rect.bottom - elTop;
+                if ((top < limit && bottom > limit) || top >= limit) {
+                    target = units[i];
+                    targetTop = top;
+                    break;
+                }
+            }
+            if (!target) continue;
+            var nextPageTop = page * A4_HEIGHT_PX + padTop;
+            var spacerHeight = Math.max(0, nextPageTop - targetTop);
+            if (spacerHeight > 1) insertSpacerBefore(target, spacerHeight);
+        }
+    }
 
     function measure(el, compact) {
         var clone = el.cloneNode(true);
@@ -126,12 +271,15 @@
         var el = document.querySelector('.invoice');
         if (!el) return;
 
+        clearPageDecorations(el);
+        clearSpacers(el);
         el.classList.add('pdf-mode');
+        el.classList.remove('pdf-compact');
         el.style.removeProperty('--pdf-footer-push');
+
         var natural = measure(el, false);
         var useCompact = natural > A4_HEIGHT_PX + TOLERANCE;
         var total = useCompact ? measure(el, true) : natural;
-
         el.classList.toggle('pdf-compact', useCompact);
 
         var pageCount = total <= A4_HEIGHT_PX + TOLERANCE
@@ -140,35 +288,108 @@
         var forcedPages = parseInt(el.dataset.forcePages || '0', 10) || 0;
         pageCount = Math.max(1, forcedPages, pageCount);
 
-        el.classList.toggle('multi-page', pageCount > 1);
-        var preparedHeight = pageCount > 1
-            ? Math.max(0, pageCount * A4_HEIGHT_PX - FOOTER_SAFE_GAP - FOOTER_LAYOUT_ADJUST)
-            : 0;
-        el.style.minHeight = pageCount > 1 ? preparedHeight + 'px' : '';
-
+        var style = window.getComputedStyle(el);
+        var padTop = parseFloat(style.paddingTop) || 0;
+        var bottomPadding = parseFloat(style.paddingBottom) || 0;
         var footer = el.querySelector('.inv-footer, .footer');
-        if (pageCount > 1 && footer) {
-            var bottomPadding = parseFloat(window.getComputedStyle(el).paddingBottom) || 0;
-            var targetTop = preparedHeight - footer.offsetHeight - bottomPadding;
-            var currentTop = footer.getBoundingClientRect().top - el.getBoundingClientRect().top;
-            var push = Math.max(0, targetTop - currentTop);
-            el.style.setProperty('--pdf-footer-push', Math.round(push) + 'px');
+        if (!footer) return;
+        var footerHeight = footer.offsetHeight;
+
+        var preparedHeight = Math.max(0,
+            pageCount * A4_HEIGHT_PX - FOOTER_SAFE_GAP - FOOTER_LAYOUT_ADJUST);
+        el.style.minHeight = preparedHeight + 'px';
+        el.classList.toggle('multi-page', pageCount > 1);
+        insertPageSpacers(el, pageCount, padTop, bottomPadding, footerHeight);
+
+        var grown = el.getBoundingClientRect().height;
+        var grownPages = grown <= pageCount * A4_HEIGHT_PX + TOLERANCE
+            ? pageCount : Math.ceil(grown / A4_HEIGHT_PX);
+        if (grownPages > pageCount) {
+            pageCount = grownPages;
+            preparedHeight = pageCount * A4_HEIGHT_PX - FOOTER_SAFE_GAP - FOOTER_LAYOUT_ADJUST;
+            el.style.minHeight = preparedHeight + 'px';
+            el.classList.toggle('multi-page', true);
+            clearSpacers(el);
+            insertPageSpacers(el, pageCount, padTop, bottomPadding, footerHeight);
         }
+
+        addPageNumber(footer, pageCount, pageCount);
+        var targetTop = preparedHeight - footer.offsetHeight - bottomPadding;
+        var currentTop = footer.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        var push = Math.max(0, targetTop - currentTop);
+        el.style.setProperty('--pdf-footer-push', Math.round(push) + 'px');
+        addRepeatedFooters(el, footer, pageCount, footerHeight, bottomPadding);
     }
 
     function restoreDocumentPagination() {
         var el = document.querySelector('.invoice');
         if (!el) return;
+        clearPageDecorations(el);
+        clearSpacers(el);
         el.classList.remove('pdf-mode', 'pdf-compact', 'multi-page');
         el.style.removeProperty('--pdf-footer-push');
         el.style.minHeight = '';
     }
 
+    var printStyle = null;
+    var printFooter = null;
+
+    function restorePrintPagination() {
+        if (printStyle) {
+            printStyle.parentNode.removeChild(printStyle);
+            printStyle = null;
+        }
+        if (printFooter) {
+            printFooter.parentNode.removeChild(printFooter);
+            printFooter = null;
+        }
+        var el = document.querySelector('.invoice');
+        if (el) el.classList.remove('pdf-print');
+    }
+
+    function preparePrintPagination() {
+        restorePrintPagination();
+        var el = document.querySelector('.invoice');
+        if (!el) return;
+        var footer = el.querySelector('.inv-footer, .footer');
+        if (!footer) return;
+
+        el.classList.add('pdf-print');
+        var style = window.getComputedStyle(el);
+        var marginPx = Math.ceil(footer.getBoundingClientRect().height) + 16;
+
+        printFooter = footer.cloneNode(true);
+        printFooter.classList.add('pdf-print-footer');
+        printFooter.removeAttribute('id');
+        printFooter.setAttribute('aria-hidden', 'true');
+        var ids = printFooter.querySelectorAll('[id]');
+        for (var i = 0; i < ids.length; i++) ids[i].removeAttribute('id');
+        var numbers = printFooter.querySelectorAll('.pdf-page-number');
+        for (var j = 0; j < numbers.length; j++) {
+            numbers[j].parentNode.removeChild(numbers[j]);
+        }
+        printFooter.style.left = style.paddingLeft;
+        printFooter.style.right = Math.max(parseFloat(style.paddingRight) || 0, 70) + 'px';
+        document.body.appendChild(printFooter);
+
+        printStyle = document.createElement('style');
+        printStyle.id = 'pdf-print-style';
+        printStyle.textContent =
+            '@page { size: A4; margin: 0 0 ' + marginPx + 'px 0;'
+            + ' @bottom-right { content: counter(page) "/" counter(pages);'
+            + ' font-size: 9px; font-weight: bold; color: #1B3A5F; } }'
+            + ' @media print { .invoice.pdf-print { min-height: calc(297mm - '
+            + marginPx + 'px) !important; } }';
+        document.head.appendChild(printStyle);
+    }
+
     window.updateDocumentPagination = updateDocumentPagination;
     window.preparePdf = updateDocumentPagination;
     window.restorePdf = restoreDocumentPagination;
+    window.preparePrint = preparePrintPagination;
+    window.restorePrint = restorePrintPagination;
 
-    document.addEventListener('beforeprint', updateDocumentPagination);
-    document.addEventListener('afterprint', restoreDocumentPagination);
+    document.addEventListener('beforeprint', preparePrintPagination);
+    document.addEventListener('afterprint', restorePrintPagination);
 })();
 </script>
