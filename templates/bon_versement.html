@@ -423,6 +423,20 @@
         }
         #toast.success { background: #16a34a; }
         #toast.error   { background: #dc2626; }
+
+        /* ── Client document picker ── */
+        .doc-picker { display: flex; flex-direction: column; gap: 8px; margin: 0 auto 14px; max-width: 210mm; padding: 12px 14px; background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 10px; font-family: Arial, sans-serif; font-size: 13px; }
+        .doc-picker-title { font-weight: bold; color: #4c1d95; }
+        .doc-picker-group { grid-column: 1 / -1; font-weight: bold; color: #6d28d9; font-size: 11px; text-transform: uppercase; margin-top: 4px; }
+        .doc-picker-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; max-height: 190px; overflow: auto; }
+        .doc-option { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border: 1px solid #ede9fe; border-radius: 6px; background: #fff; text-align: left; font: inherit; font-size: 12px; color: #312e81; cursor: pointer; }
+        .doc-option:hover { background: #f5f3ff; border-color: #c4b5fd; }
+        .doc-option.active { border-color: #6d28d9; background: #ede9fe; }
+        .doc-option small { color: #6b7280; }
+        .doc-picker-status { color: #6b7280; font-size: 12px; }
+        #paid-amount { max-width: 80px; border: 1px solid #000; font-family: Arial, sans-serif; font-size: 11px; text-align: right; padding: 1px 3px; }
+        .payment-save { padding: 3px 8px; font-size: 11px; }
+        @media print { .doc-picker, .payment-save { display: none !important; } }
     </style>
     {% include "_doc_theme.html" %}
     {% include "_document_pagination.html" %}
@@ -468,7 +482,11 @@
 <div id="toast"></div>
 
 {% include "_client_picker.html" %}
-{% include "_service_picker.html" %}
+<div class="doc-picker no-print" id="doc-picker" {% if readonly and not (auto_edit | default(false)) %}style="display:none"{% endif %}>
+    <div class="doc-picker-title">&#128196; Factures et devis du client</div>
+    <div id="doc-picker-status" class="doc-picker-status">Choisissez d'abord un client ci-dessus.</div>
+    <div id="doc-picker-list" class="doc-picker-list"></div>
+</div>
 <div class="invoice">
 
     <!-- ══ HEADER ══ -->
@@ -544,6 +562,7 @@
         <div class="montant-lettre">
             <div class="ml-label">Montant en lettre :</div>
             <div class="ml-text" id="montant-lettre-text"></div>
+            <div class="ml-text" id="source-info" style="margin-top: 8px; font-style: normal;"></div>
         </div>
         <table class="totals-table">
             <tr>
@@ -558,6 +577,23 @@
                 <td class="t-label bold">Montant TTC</td>
                 <td class="t-value"><strong><span id="montant-ttc">0,00</span></strong></td>
             </tr>
+            <tr>
+                <td class="t-label">Montant payé</td>
+                <td class="t-value">
+                    <input type="number" id="paid-amount" min="0" step="0.01" placeholder="0.00" oninput="onPaymentInput()">
+                </td>
+            </tr>
+            <tr>
+                <td class="t-label">Pourcentage payé</td>
+                <td class="t-value"><strong><span id="paid-percent">0,00 %</span></strong></td>
+            </tr>
+            {% if readonly %}
+            <tr class="no-print">
+                <td colspan="2" style="text-align: right;">
+                    <button class="btn btn-save payment-save" id="btn-payment" onclick="savePayment()">&#128190; Mettre à jour le paiement</button>
+                </td>
+            </tr>
+            {% endif %}
         </table>
     </div>
 
@@ -582,6 +618,9 @@
 </div><!-- .invoice -->
 
 <script>
+let CLIENT_DOCS = [];
+let SOURCE_DOC = null;
+
 // ── Init ──────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('bv-num').value = BV_NUM;
@@ -597,6 +636,17 @@ document.addEventListener('DOMContentLoaded', () => {
         setVal('client-tel',       BV_DATA.client_tel       || '');
         setVal('client-adresse',   BV_DATA.client_adresse   || '');
         setVal('mode-reglement',   BV_DATA.mode_reglement   || '');
+        setVal('paid-amount',      BV_DATA.paid_amount      || '');
+
+        if (BV_DATA.source_num) {
+            SOURCE_DOC = {
+                type:  BV_DATA.source_type || '',
+                id:    BV_DATA.source_id   || null,
+                num:   BV_DATA.source_num,
+                total: BV_DATA.source_total || 0
+            };
+            updateSourceInfo();
+        }
 
         const lignes = BV_DATA.lignes || [];
         if (lignes.length > 0) {
@@ -611,13 +661,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (IS_READONLY) {
         document.querySelectorAll('.invoice input, .invoice textarea').forEach(el => {
-            el.setAttribute('readonly', true);
+            if (el.id !== 'paid-amount') el.setAttribute('readonly', true);
             el.style.cursor = 'default';
         });
         document.getElementById('add-row-btn').style.display = 'none';
         document.querySelectorAll('.btn-danger').forEach(b => b.style.display = 'none');
         if (AUTO_EDIT) enableEdit();
     }
+
+    document.addEventListener('client-picked', e => {
+        const name = e.detail && e.detail.name ? e.detail.name : '';
+        if (BV_DATA && name && name.toLowerCase() !== (BV_DATA.client_nom || '').toLowerCase()) {
+            SOURCE_DOC = null;
+            updateSourceInfo();
+            renderClientDocuments();
+        }
+        loadClientDocuments(name);
+    });
 
     calculateTotals();
 });
@@ -666,17 +726,99 @@ function addLigne(desc = '', qty = '', pu = '', taxes = 'TVA 19%') {
     calculateTotals();
 }
 
-window.addServiceToDocument = function (svc) {
-    document.querySelectorAll('#lignes-body tr').forEach(tr => {
-        const empty = !tr.querySelector('textarea')?.value.trim()
-            && !tr.querySelector('.pu-input')?.value
-            && !tr.querySelector('.qty-input')?.value;
-        if (empty) tr.remove();
+async function loadClientDocuments(clientName) {
+    const status = document.getElementById('doc-picker-status');
+    const list = document.getElementById('doc-picker-list');
+    if (!list || !status) return;
+    CLIENT_DOCS = [];
+    renderClientDocuments();
+    if (!clientName) {
+        status.textContent = "Choisissez d'abord un client ci-dessus.";
+        return;
+    }
+    status.textContent = 'Chargement des factures et devis…';
+    try {
+        const res = await fetch('/api/client-documents?client=' + encodeURIComponent(clientName));
+        CLIENT_DOCS = res.ok ? await res.json() : [];
+        renderClientDocuments();
+        status.textContent = CLIENT_DOCS.length
+            ? CLIENT_DOCS.length + ' document(s) trouvé(s) pour ' + clientName + '.'
+            : 'Aucune facture ni devis trouvé pour ' + clientName + '.';
+    } catch (e) {
+        status.textContent = 'Erreur lors du chargement des documents.';
+    }
+}
+
+function renderClientDocuments() {
+    const list = document.getElementById('doc-picker-list');
+    if (!list) return;
+    list.innerHTML = '';
+    ['facture', 'devis'].forEach(type => {
+        const docs = CLIENT_DOCS.filter(d => d.type === type);
+        if (!docs.length) return;
+        const group = document.createElement('div');
+        group.className = 'doc-picker-group';
+        group.textContent = type === 'facture' ? 'Factures' : 'Devis';
+        list.appendChild(group);
+        docs.forEach(doc => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'doc-option'
+                + (SOURCE_DOC && SOURCE_DOC.id === doc.id && SOURCE_DOC.type === doc.type ? ' active' : '');
+            const title = document.createElement('span');
+            title.textContent = (type === 'facture' ? 'Facture ' : 'Devis ') + doc.num;
+            const meta = document.createElement('small');
+            meta.textContent = (doc.date || '') + ' — ' + fmt(Number(doc.total) || 0)
+                + ' DA — ' + (doc.lignes || []).length + ' ligne(s)';
+            btn.appendChild(title);
+            btn.appendChild(meta);
+            btn.onclick = () => selectSourceDoc(doc);
+            list.appendChild(btn);
+        });
     });
-    const description = (svc.reference ? '[' + svc.reference + '] ' : '')
-        + svc.name + (svc.details ? '\n' + svc.details : '');
-    addLigne(description, 1, parseFloat(svc.price) || '', 'TVA 19%');
-};
+}
+
+function documentLignes(doc) {
+    return (doc.lignes || []).map(l => {
+        const ref = l.reference || '';
+        const name = l.service || l.description || '';
+        const details = l.details || '';
+        const description = (ref ? '[' + ref + '] ' : '') + name + (details ? '\n' + details : '');
+        if (doc.type === 'facture') {
+            return { description, quantite: 1, prix_unitaire: parseFloat(l.prix) || 0 };
+        }
+        return {
+            description,
+            quantite: parseFloat(l.quantite) || 0,
+            prix_unitaire: parseFloat(l.pu_ht) || 0
+        };
+    });
+}
+
+function selectSourceDoc(doc) {
+    SOURCE_DOC = {
+        type:  doc.type,
+        id:    doc.id,
+        num:   doc.num,
+        total: Number(doc.total) || 0
+    };
+    const tbody = document.getElementById('lignes-body');
+    tbody.innerHTML = '';
+    documentLignes(doc).forEach(l => addLigne(l.description, l.quantite, l.prix_unitaire, 'TVA 19%'));
+    if (!tbody.children.length) addLigne();
+    updateSourceInfo();
+    renderClientDocuments();
+    calculateTotals();
+    showToast('Lignes de ' + doc.num + ' ajoutées au bon de versement.', 'success');
+}
+
+function updateSourceInfo() {
+    const el = document.getElementById('source-info');
+    if (!el) return;
+    el.textContent = SOURCE_DOC
+        ? 'Référence : ' + (SOURCE_DOC.type === 'facture' ? 'Facture ' : 'Devis ') + SOURCE_DOC.num
+        : '';
+}
 
 function removeRow(btn) {
     btn.closest('tr').remove();
@@ -728,6 +870,52 @@ function calculateTotals() {
     if (cents > 0) words += ' et ' + numberToFrench(cents) + ' centimes';
     document.getElementById('montant-lettre-text').textContent =
         words.charAt(0).toUpperCase() + words.slice(1);
+
+    calculatePaidPercent();
+}
+
+function paymentBase() {
+    if (SOURCE_DOC && SOURCE_DOC.total > 0) return SOURCE_DOC.total;
+    return parseDisp('montant-ttc');
+}
+
+function calculatePaidPercent() {
+    const paid = parseFloat(document.getElementById('paid-amount')?.value) || 0;
+    const base = paymentBase();
+    const pct = base > 0 ? Math.round((paid / base) * 10000) / 100 : 0;
+    const el = document.getElementById('paid-percent');
+    if (el) el.textContent = fmt(pct) + ' %';
+    return pct;
+}
+
+function onPaymentInput() {
+    calculatePaidPercent();
+}
+
+async function savePayment() {
+    const btn = document.getElementById('btn-payment');
+    if (!btn) return;
+    btn.disabled = true;
+    btn.textContent = 'Enregistrement...';
+    const paid = parseFloat(document.getElementById('paid-amount').value) || 0;
+    const pct = calculatePaidPercent();
+    try {
+        const res = await fetch(`/api/bons-versement/${BV_DATA.id}/payment`, {
+            method:  'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ paid_amount: paid, paid_percent: pct })
+        });
+        if (res.ok) {
+            showToast('Paiement mis à jour avec succès !', 'success');
+        } else {
+            const data = await res.json();
+            showToast(data.detail || 'Erreur lors de la mise à jour.', 'error');
+        }
+    } catch (e) {
+        showToast('Erreur réseau. Vérifiez le serveur.', 'error');
+    }
+    btn.disabled = false;
+    btn.innerHTML = '&#128190; Mettre à jour le paiement';
 }
 
 function fmt(n) {
@@ -779,6 +967,12 @@ async function saveBV() {
         montant_ht:  parseDisp('montant-ht'),
         montant_tva: parseDisp('montant-tva'),
         montant_ttc: parseDisp('montant-ttc'),
+        paid_amount: parseFloat(document.getElementById('paid-amount')?.value) || 0,
+        paid_percent: calculatePaidPercent(),
+        source_type: SOURCE_DOC?.type ?? BV_DATA?.source_type ?? null,
+        source_id:   SOURCE_DOC?.id ?? BV_DATA?.source_id ?? null,
+        source_num:  SOURCE_DOC?.num ?? BV_DATA?.source_num ?? null,
+        source_total: paymentBase(),
     };
 
     try {
@@ -809,8 +1003,11 @@ function enableEdit() {
         el.style.cursor = '';
     });
     document.getElementById('add-row-btn').style.display = '';
-    const servicePicker = document.getElementById('service-picker');
-    if (servicePicker) servicePicker.style.display = 'flex';
+    const docPicker = document.getElementById('doc-picker');
+    if (docPicker) {
+        docPicker.style.display = 'flex';
+        loadClientDocuments(document.getElementById('client-nom')?.value || '');
+    }
     document.querySelectorAll('.btn-danger').forEach(b => b.style.display = '');
     document.getElementById('btn-edit').style.display = 'none';
     document.getElementById('btn-save-edit').style.display = '';
@@ -853,6 +1050,12 @@ async function saveEdit() {
         montant_ht:  parseDisp('montant-ht'),
         montant_tva: parseDisp('montant-tva'),
         montant_ttc: parseDisp('montant-ttc'),
+        paid_amount: parseFloat(document.getElementById('paid-amount')?.value) || 0,
+        paid_percent: calculatePaidPercent(),
+        source_type: SOURCE_DOC?.type ?? BV_DATA?.source_type ?? null,
+        source_id:   SOURCE_DOC?.id ?? BV_DATA?.source_id ?? null,
+        source_num:  SOURCE_DOC?.num ?? BV_DATA?.source_num ?? null,
+        source_total: paymentBase(),
     };
 
     try {

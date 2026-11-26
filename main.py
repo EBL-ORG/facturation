@@ -298,6 +298,12 @@ def init_db():
                 montant_ttc       REAL  DEFAULT 0,
                 montant_lettre    TEXT,
                 mode_reglement    TEXT,
+                paid_amount       REAL  DEFAULT 0,
+                paid_percent      REAL  DEFAULT 0,
+                source_type       TEXT,
+                source_id         INTEGER,
+                source_num        TEXT,
+                source_total      REAL  DEFAULT 0,
                 created_by        TEXT,
                 created_at        TIMESTAMPTZ DEFAULT NOW()
             )
@@ -481,6 +487,12 @@ def init_db():
                 montant_ttc       REAL  DEFAULT 0,
                 montant_lettre    TEXT,
                 mode_reglement    TEXT,
+                paid_amount       REAL  DEFAULT 0,
+                paid_percent      REAL  DEFAULT 0,
+                source_type       TEXT,
+                source_id         INTEGER,
+                source_num        TEXT,
+                source_total      REAL  DEFAULT 0,
                 created_by        TEXT,
                 created_at        TEXT  DEFAULT (datetime('now'))
             )
@@ -564,6 +576,12 @@ def migrate_db():
         ("company_settings", "billed_text_size INTEGER DEFAULT 10"),
         ("services", "reference TEXT DEFAULT ''"),
         ("suppliers", "legacy_invoice_migrated INTEGER DEFAULT 0"),
+        ("bons_versement", "paid_amount REAL DEFAULT 0"),
+        ("bons_versement", "paid_percent REAL DEFAULT 0"),
+        ("bons_versement", "source_type TEXT"),
+        ("bons_versement", "source_id INTEGER"),
+        ("bons_versement", "source_num TEXT"),
+        ("bons_versement", "source_total REAL DEFAULT 0"),
     ]
     pk = "SERIAL PRIMARY KEY" if USE_POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
     try:
@@ -884,6 +902,17 @@ class BonVersementCreate(BaseModel):
     montant_ttc:      float = 0
     montant_lettre:   Optional[str] = None
     mode_reglement:   Optional[str] = None
+    paid_amount:      float = 0
+    paid_percent:     float = 0
+    source_type:      Optional[str] = None
+    source_id:        Optional[int] = None
+    source_num:       Optional[str] = None
+    source_total:     float = 0
+
+
+class BonVersementPayment(BaseModel):
+    paid_amount:  float = 0
+    paid_percent: float = 0
 
 
 class InvoiceAmounts(BaseModel):
@@ -1528,6 +1557,50 @@ async def api_clients(request: Request):
     if not session_user(request):
         raise HTTPException(status_code=401, detail="Non authentifié")
     return _list_clients()
+
+
+@app.get("/api/client-documents")
+async def api_client_documents(request: Request, client: str = ""):
+    if not session_user(request):
+        raise HTTPException(status_code=401, detail="Non authentifié")
+    name = (client or "").strip()
+    if not name:
+        return []
+    sources = [
+        ("facture", "invoices", "facture_num", "facture_date",
+         ["client_doit"], "services", "montant_ttc"),
+        ("devis", "devis", "devis_num", "devis_date",
+         ["client_raison", "client_nom"], "lignes", "total_ttc"),
+    ]
+    conn = get_db()
+    docs = []
+    try:
+        for doc_type, table, num_col, date_col, client_cols, lines_col, total_col in sources:
+            where = " OR ".join(
+                f"LOWER(COALESCE({col}, '')) = LOWER(?)" for col in client_cols
+            )
+            rows = conn.execute(
+                f"SELECT id, {num_col} AS num, {date_col} AS doc_date, "
+                f"{total_col} AS total, {lines_col} AS lignes "
+                f"FROM {table} WHERE {where} ORDER BY id DESC",
+                (name,) * len(client_cols)
+            ).fetchall()
+            for row in rows:
+                try:
+                    lignes = json.loads(row.get("lignes") or "[]")
+                except (TypeError, ValueError):
+                    lignes = []
+                docs.append({
+                    "type": doc_type,
+                    "id": row["id"],
+                    "num": row["num"],
+                    "date": row["doc_date"],
+                    "total": row["total"] or 0,
+                    "lignes": lignes,
+                })
+    finally:
+        conn.close()
+    return docs
 
 
 @app.post("/api/clients")
@@ -2390,12 +2463,14 @@ async def create_bv(request: Request, data: BonVersementCreate):
     try:
         conn.insert("""
             INSERT INTO bons_versement
-            (bv_num, bv_date,
-             client_adresse_a, client_nom, client_rc, client_nif,
-             client_nis, client_art, client_tel, client_adresse,
-             lignes, montant_ht, montant_tva, montant_ttc,
-             montant_lettre, mode_reglement, created_by)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             (bv_num, bv_date,
+              client_adresse_a, client_nom, client_rc, client_nif,
+              client_nis, client_art, client_tel, client_adresse,
+              lignes, montant_ht, montant_tva, montant_ttc,
+              montant_lettre, mode_reglement,
+              paid_amount, paid_percent, source_type, source_id, source_num, source_total,
+              created_by)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """, (
             data.bv_num, data.bv_date,
             data.client_adresse_a, data.client_nom, data.client_rc, data.client_nif,
@@ -2403,6 +2478,8 @@ async def create_bv(request: Request, data: BonVersementCreate):
             json.dumps([l.model_dump() for l in data.lignes]),
             data.montant_ht, data.montant_tva, data.montant_ttc,
             data.montant_lettre, data.mode_reglement,
+            max(data.paid_amount, 0), max(data.paid_percent, 0),
+            data.source_type, data.source_id, data.source_num, max(data.source_total, 0),
             user["username"]
         ))
         new_id = conn.lastrowid
@@ -2431,7 +2508,9 @@ async def update_bv(request: Request, bv_id: int, data: BonVersementCreate):
             bv_date=?, client_adresse_a=?, client_nom=?, client_rc=?, client_nif=?,
             client_nis=?, client_art=?, client_tel=?, client_adresse=?,
             lignes=?, montant_ht=?, montant_tva=?, montant_ttc=?,
-            montant_lettre=?, mode_reglement=?
+            montant_lettre=?, mode_reglement=?,
+            paid_amount=?, paid_percent=?,
+            source_type=?, source_id=?, source_num=?, source_total=?
         WHERE id=?
     """, (
         data.bv_date,
@@ -2440,11 +2519,34 @@ async def update_bv(request: Request, bv_id: int, data: BonVersementCreate):
         json.dumps([l.model_dump() for l in data.lignes]),
         data.montant_ht, data.montant_tva, data.montant_ttc,
         data.montant_lettre, data.mode_reglement,
+        max(data.paid_amount, 0), max(data.paid_percent, 0),
+        data.source_type, data.source_id, data.source_num, max(data.source_total, 0),
         bv_id
     ))
     conn.commit()
     conn.close()
     return {"success": True, "id": bv_id}
+
+
+@app.patch("/api/bons-versement/{bv_id}/payment")
+async def update_bv_payment(request: Request, bv_id: int, data: BonVersementPayment):
+    if not session_user(request):
+        raise HTTPException(status_code=401, detail="Non authentifié")
+    conn = get_db()
+    try:
+        existing = conn.execute("SELECT id FROM bons_versement WHERE id = ?", (bv_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Bon de versement introuvable")
+        paid = max(data.paid_amount, 0)
+        pct = max(data.paid_percent, 0)
+        conn.execute(
+            "UPDATE bons_versement SET paid_amount=?, paid_percent=? WHERE id=?",
+            (paid, pct, bv_id)
+        )
+        conn.commit()
+        return {"success": True, "paid_amount": paid, "paid_percent": pct}
+    finally:
+        conn.close()
 
 
 @app.post("/api/invoices")

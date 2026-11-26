@@ -56,6 +56,7 @@
             });
         });
         if (NAME_IN_NOM) setVal('client-nom', c.name);
+        document.dispatchEvent(new CustomEvent('client-picked', { detail: c }));
     };
 })();
 </script>
