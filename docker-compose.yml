@@ -4,6 +4,8 @@ services:
     container_name: facturation
     ports:
       - "5050:5050"
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?Ajoutez SECRET_KEY=une-longue-valeur-aleatoire dans le fichier .env}
     volumes:
       - ./facturation.db:/app/facturation.db
     restart: unless-stopped
