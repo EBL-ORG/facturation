@@ -127,9 +127,25 @@ COMPANY_DEFAULTS = {
     "logo_size":   420,
     "logo_footer_size": 120,
     "billed_text_size": 10,
+    "footer_facture":  "",
+    "footer_proforma": "",
+    "footer_devis":    "",
+    "footer_bc":       "",
+    "footer_bv":       "",
 }
 
 COMPANY_FIELDS = list(COMPANY_DEFAULTS.keys())
+
+# Custom footer text per document; empty = standard footer.
+FOOTER_FIELDS = {
+    "footer_facture":  "Facture",
+    "footer_proforma": "Proforma",
+    "footer_devis":    "Devis",
+    "footer_bc":       "Bon de commande",
+    "footer_bv":       "Bon de versement",
+}
+FOOTER_MAX_CHARS = 1200
+FOOTER_MAX_LINES = 12
 
 
 def get_company() -> dict:
@@ -574,6 +590,11 @@ def migrate_db():
         ("company_settings", "logo_size INTEGER DEFAULT 420"),
         ("company_settings", "logo_footer_size INTEGER DEFAULT 120"),
         ("company_settings", "billed_text_size INTEGER DEFAULT 10"),
+        ("company_settings", "footer_facture TEXT"),
+        ("company_settings", "footer_proforma TEXT"),
+        ("company_settings", "footer_devis TEXT"),
+        ("company_settings", "footer_bc TEXT"),
+        ("company_settings", "footer_bv TEXT"),
         ("services", "reference TEXT DEFAULT ''"),
         ("suppliers", "legacy_invoice_migrated INTEGER DEFAULT 0"),
         ("bons_versement", "paid_amount REAL DEFAULT 0"),
@@ -1167,6 +1188,9 @@ async def admin_company(request: Request):
     return render(request, "admin_company.html", {
         "success": request.query_params.get("success"),
         "error":   request.query_params.get("error"),
+        "footer_fields":    FOOTER_FIELDS,
+        "footer_max_chars": FOOTER_MAX_CHARS,
+        "footer_max_lines": FOOTER_MAX_LINES,
     })
 
 
@@ -1199,6 +1223,15 @@ async def save_company(request: Request):
         for key in COMPANY_FIELDS
         if key not in ("logo", "logo_footer")
     }
+
+    for key, label in FOOTER_FIELDS.items():
+        text = values[key].replace("\r\n", "\n").replace("\r", "\n")
+        if len(text) > FOOTER_MAX_CHARS or text.count("\n") >= FOOTER_MAX_LINES:
+            message = (f"Pied de page {label} : {FOOTER_MAX_CHARS} caractères "
+                       f"et {FOOTER_MAX_LINES} lignes maximum")
+            return RedirectResponse(
+                url=f"/admin/company?error={quote(message)}", status_code=302)
+        values[key] = text
 
     current = get_company()
     logo_upload, logo_error = await _read_logo_upload(form, "logo")
@@ -1251,7 +1284,9 @@ async def save_company(request: Request):
         UPDATE company_settings SET
             name=?, description=?, address=?, phone=?, email=?, website=?,
             rc=?, nif=?, nis=?, ai=?, bank=?, logo=?, logo_footer=?,
-            logo_size=?, logo_footer_size=?, billed_text_size=?, updated_at=?
+            logo_size=?, logo_footer_size=?, billed_text_size=?,
+            footer_facture=?, footer_proforma=?, footer_devis=?, footer_bc=?, footer_bv=?,
+            updated_at=?
         WHERE id=1
     """, (
         values["name"], values["description"], values["address"],
@@ -1260,6 +1295,7 @@ async def save_company(request: Request):
         values["bank"], values["logo"], values["logo_footer"],
         int(values["logo_size"]),
         int(values["logo_footer_size"]), int(values["billed_text_size"]),
+        *(values[key] for key in FOOTER_FIELDS),
         datetime.now().isoformat(timespec="seconds")
     ))
     conn.commit()

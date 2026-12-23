@@ -116,20 +116,28 @@
     }
     .pdf-compact .pdf-page-number { font-size: 8px !important; }
 
-    .pdf-print-footer { display: none; }
+    /* Browser print: same fixed A4 layout as the downloaded PDF. */
+    .invoice.pdf-print {
+        width: 210mm !important;
+        max-width: none !important;
+    }
+    .invoice.pdf-print .no-print { display: none !important; }
     @media print {
-        .pdf-print-footer {
-            display: flex !important;
-            position: fixed !important;
-            bottom: 0;
+        body.pdf-printing {
+            background: #fff !important;
             margin: 0 !important;
-            background: #fff;
-            z-index: 99;
-            break-inside: avoid;
-            page-break-inside: avoid;
+            padding: 0 !important;
         }
-        .invoice.pdf-print > .footer,
-        .invoice.pdf-print > .inv-footer { display: none !important; }
+        .invoice.pdf-print {
+            margin: 0 !important;
+            box-shadow: none !important;
+        }
+        /* Page breaks are placed by the spacers, column titles by a copy. */
+        .invoice.pdf-print.multi-page thead { display: table-row-group !important; }
+        .invoice.pdf-print .pdf-page-spacer {
+            break-inside: auto !important;
+            page-break-inside: auto !important;
+        }
     }
 </style>
 <script>
@@ -201,7 +209,7 @@
     }
 
     function clearSpacers(el) {
-        var nodes = el.querySelectorAll('.pdf-page-spacer');
+        var nodes = el.querySelectorAll('.pdf-page-spacer, .pdf-repeated-head');
         for (var i = 0; i < nodes.length; i++) {
             nodes[i].parentNode.removeChild(nodes[i]);
         }
@@ -214,11 +222,27 @@
         for (var i = 0; i < all.length; i++) {
             var node = all[i];
             if (node.closest('.inv-header, .footer, .inv-footer, .pdf-page-footer')) continue;
+            // Totals boxes contain a table but must never be split.
+            if (node.matches('.totals-section, .summary-section')) {
+                units.push(node);
+                continue;
+            }
+            if (node.closest('.totals-section, .summary-section')) continue;
             if (node.querySelector('tr, .inv-main > div, .inv-main > table,'
                 + ' .totals-section, .terms-section, .signature-section, .summary-section')) continue;
             units.push(node);
         }
         return units;
+    }
+
+    function repeatColumnTitles(target) {
+        var table = target.closest('table');
+        var head = table && table.tHead && table.tHead.rows[0];
+        if (!head || target.closest('thead')) return;
+        var copy = head.cloneNode(true);
+        copy.classList.add('pdf-repeated-head');
+        copy.setAttribute('aria-hidden', 'true');
+        target.parentNode.insertBefore(copy, target);
     }
 
     function insertSpacerBefore(target, height) {
@@ -237,6 +261,9 @@
         }
         spacer.className = 'pdf-page-spacer';
         target.parentNode.insertBefore(spacer, target);
+        if (target.tagName === 'TR' && target.closest('.pdf-print')) {
+            repeatColumnTitles(target);
+        }
     }
 
     function insertPageSpacers(el, pageCount, padTop, padBottom, footerHeight) {
@@ -294,6 +321,8 @@
         el.classList.add('pdf-mode');
         el.classList.remove('pdf-compact');
         el.style.removeProperty('--pdf-footer-push');
+        el.style.maxHeight = '';
+        el.style.overflow = '';
 
         var natural = measure(el, false);
         var useCompact = natural > A4_HEIGHT_PX + TOLERANCE;
@@ -337,6 +366,9 @@
         var push = Math.max(0, targetTop - currentTop);
         el.style.setProperty('--pdf-footer-push', Math.round(push) + 'px');
         addRepeatedFooters(el, footer, pageCount, footerHeight, bottomPadding);
+        // Never let a few stray pixels create an extra blank page.
+        el.style.maxHeight = (pageCount * A4_HEIGHT_PX) + 'px';
+        el.style.overflow = 'hidden';
     }
 
     function restoreDocumentPagination() {
@@ -347,58 +379,51 @@
         el.classList.remove('pdf-mode', 'pdf-compact', 'multi-page');
         el.style.removeProperty('--pdf-footer-push');
         el.style.minHeight = '';
+        el.style.maxHeight = '';
+        el.style.overflow = '';
     }
 
-    var printStyle = null;
-    var printFooter = null;
+    var printedTextareas = [];
+
+    // Print plain text instead of textareas, like the downloaded PDF does.
+    function replaceTextareas(el) {
+        Array.prototype.slice.call(el.querySelectorAll('textarea')).forEach(function (area) {
+            var cs = window.getComputedStyle(area);
+            var text = document.createElement('div');
+            text.textContent = area.value;
+            ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'padding'].forEach(function (k) {
+                text.style[k] = cs[k];
+            });
+            text.style.width = '100%';
+            text.style.minHeight = area.offsetHeight + 'px';
+            text.style.boxSizing = 'border-box';
+            text.style.whiteSpace = 'pre-wrap';
+            text.style.overflowWrap = 'anywhere';
+            area.parentNode.replaceChild(text, area);
+            printedTextareas.push({ text: text, area: area });
+        });
+    }
 
     function restorePrintPagination() {
-        if (printStyle) {
-            printStyle.parentNode.removeChild(printStyle);
-            printStyle = null;
-        }
-        if (printFooter) {
-            printFooter.parentNode.removeChild(printFooter);
-            printFooter = null;
-        }
-        var el = document.querySelector('.invoice');
-        if (el) el.classList.remove('pdf-print');
+        var el = document.querySelector('.invoice.pdf-print');
+        if (!el) return;
+        restoreDocumentPagination();
+        el.classList.remove('pdf-print');
+        printedTextareas.forEach(function (pair) {
+            pair.text.parentNode.replaceChild(pair.area, pair.text);
+        });
+        printedTextareas = [];
+        document.body.classList.remove('pdf-printing');
     }
 
     function preparePrintPagination() {
         restorePrintPagination();
         var el = document.querySelector('.invoice');
         if (!el) return;
-        var footer = el.querySelector('.inv-footer, .footer');
-        if (!footer) return;
-
+        document.body.classList.add('pdf-printing');
         el.classList.add('pdf-print');
-        var style = window.getComputedStyle(el);
-        var marginPx = Math.ceil(footer.getBoundingClientRect().height) + 16;
-
-        printFooter = footer.cloneNode(true);
-        printFooter.classList.add('pdf-print-footer');
-        printFooter.removeAttribute('id');
-        printFooter.setAttribute('aria-hidden', 'true');
-        var ids = printFooter.querySelectorAll('[id]');
-        for (var i = 0; i < ids.length; i++) ids[i].removeAttribute('id');
-        var numbers = printFooter.querySelectorAll('.pdf-page-number');
-        for (var j = 0; j < numbers.length; j++) {
-            numbers[j].parentNode.removeChild(numbers[j]);
-        }
-        printFooter.style.left = style.paddingLeft;
-        printFooter.style.right = Math.max(parseFloat(style.paddingRight) || 0, 70) + 'px';
-        document.body.appendChild(printFooter);
-
-        printStyle = document.createElement('style');
-        printStyle.id = 'pdf-print-style';
-        printStyle.textContent =
-            '@page { size: A4; margin: 0 0 ' + marginPx + 'px 0;'
-            + ' @bottom-right { content: counter(page) "/" counter(pages);'
-            + ' font-size: 9px; font-weight: bold; color: #1B3A5F; } }'
-            + ' @media print { .invoice.pdf-print { min-height: calc(297mm - '
-            + marginPx + 'px) !important; } }';
-        document.head.appendChild(printStyle);
+        replaceTextareas(el);
+        updateDocumentPagination();
     }
 
     window.updateDocumentPagination = updateDocumentPagination;
@@ -407,7 +432,7 @@
     window.preparePrint = preparePrintPagination;
     window.restorePrint = restorePrintPagination;
 
-    document.addEventListener('beforeprint', preparePrintPagination);
-    document.addEventListener('afterprint', restorePrintPagination);
+    window.addEventListener('beforeprint', preparePrintPagination);
+    window.addEventListener('afterprint', restorePrintPagination);
 })();
 </script>

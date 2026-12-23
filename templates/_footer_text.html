@@ -1,0 +1,34 @@
+{# Footer text of a document. footer_kind: facture, proforma, devis, bc or bv.
+   Custom text comes from Administration > Entreprise; empty = standard text. #}
+{% set footer_custom = '' if footer_standard else company['footer_' ~ footer_kind] %}
+{% if footer_custom %}
+<div class="footer-custom" style="white-space: pre-line; overflow-wrap: anywhere;">{{ footer_custom }}</div>
+{% elif footer_kind == 'facture' %}
+            <b>Direction générale :</b> {% if company.address %}{{ company.address | replace('
+', ', ') }}{% endif %}<br>
+            {% if company.rc %}RC : {{ company.rc }}{% endif %}
+            {% if company.nif %} - NIF : {{ company.nif }}{% endif %}
+            {% if company.nis %} - NIS : {{ company.nis }}{% endif %}
+            {% if company.ai %} - AI : {{ company.ai }}{% endif %}
+            {% if company.phone %}<br>Tél : {{ company.phone }}{% endif %}
+            {% if company.email %} - {{ company.email }}{% endif %}
+            {% if company.website %} - {{ company.website }}{% endif %}
+            {% if company.bank %}<br><b>Compte bancaire :</b> {{ company.bank | replace('
+', ' ') }}{% endif %}
+{% elif footer_kind in ('devis', 'proforma') %}
+            <div class="footer-title">Notes :</div>
+            <div>
+            Les noms de domaine sont réservés pour une durée d'un (01) an renouvelable.
+            L'hébergement web est souscrit pour une durée minimale d'un (01) an.
+            Les technologies utilisées incluent : HTML5, CSS3, JavaScript, PHP, MySQL et frameworks modernes selon les besoins du projet.
+            Le support technique est assuré durant la période de garantie (03 mois après livraison).
+            {{ company.name }} ne saurait être tenu responsable des pannes liées aux infrastructures tierces (hébergeur, FAI, opérateur télécom).
+            Toute modification demandée après validation du cahier des charges fera l'objet d'un avenant tarifaire.
+            </div>
+{% else %}
+            {{ company.name }}
+            {% if company.address %} &mdash; {{ company.address | replace('\n', ', ') }}{% endif %}
+            {% if company.phone %} &mdash; Tel : {{ company.phone }}{% endif %}
+            {% if company.email %} &mdash; {{ company.email }}{% endif %}
+            {% if company.website %} &mdash; {{ company.website }}{% endif %}
+{% endif %}

@@ -634,15 +634,7 @@
     <div class="footer">
         <div class="footer-logo">{% if company.logo_footer or company.logo %}<img src="/logo/footer" alt="Logo {{ company.name }}" style="width: {{ company.logo_footer_size }}px">{% else %}{{ company.name[:1] }}{% endif %}</div>
         <div class="footer-content">
-            <div class="footer-title">Notes :</div>
-            <div>
-            Les noms de domaine sont réservés pour une durée d'un (01) an renouvelable.
-            L'hébergement web est souscrit pour une durée minimale d'un (01) an.
-            Les technologies utilisées incluent : HTML5, CSS3, JavaScript, PHP, MySQL et frameworks modernes selon les besoins du projet.
-            Le support technique est assuré durant la période de garantie (03 mois après livraison).
-            {{ company.name }} ne saurait être tenu responsable des pannes liées aux infrastructures tierces (hébergeur, FAI, opérateur télécom).
-            Toute modification demandée après validation du cahier des charges fera l'objet d'un avenant tarifaire.
-            </div>
+            {% set footer_kind = "proforma" %}{% include "_footer_text.html" %}
         </div>
     </div>
 
@@ -1004,7 +996,7 @@ async function downloadPDF() {
         margin: 0,
         filename: `Proforma-${PROFORMA_NUM}.pdf`,
         image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, logging: false },
+        html2canvas: { scale: 2, useCORS: true, logging: false, scrollX: 0, scrollY: 0 },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
         pagebreak: { mode: [] }
     };

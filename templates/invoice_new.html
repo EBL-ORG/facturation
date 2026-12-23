@@ -797,17 +797,7 @@
         <div class="inv-footer">
             <div class="inv-logo">{% if company.logo_footer or company.logo %}<img src="/logo/footer" alt="Logo {{ company.name }}" style="width: {{ company.logo_footer_size }}px">{% else %}{{ company.name[:1] }}{% endif %}</div>
             <div>
-                <b>Direction générale :</b> {% if company.address %}{{ company.address | replace('
-', ', ') }}{% endif %}<br>
-                {% if company.rc %}RC : {{ company.rc }}{% endif %}
-                {% if company.nif %} - NIF : {{ company.nif }}{% endif %}
-                {% if company.nis %} - NIS : {{ company.nis }}{% endif %}
-                {% if company.ai %} - AI : {{ company.ai }}{% endif %}
-                {% if company.phone %}<br>Tél : {{ company.phone }}{% endif %}
-                {% if company.email %} - {{ company.email }}{% endif %}
-                {% if company.website %} - {{ company.website }}{% endif %}
-                {% if company.bank %}<br><b>Compte bancaire :</b> {{ company.bank | replace('
-', ' ') }}{% endif %}
+                {% set footer_kind = "facture" %}{% include "_footer_text.html" %}
             </div>
         </div>
     </div>

@@ -186,6 +186,13 @@
 
         .logo-actions { flex: 1; min-width: 240px; }
 
+        .footer-std { position: absolute; left: -9999px; width: 600px; }
+        .btn-footer-std {
+            margin-top: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer;
+            background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; border-radius: 5px;
+        }
+        .btn-footer-std:hover { background: #e2e8f0; }
+
         .checkbox-row {
             display: flex;
             align-items: center;
@@ -420,6 +427,32 @@
             </div>
         </div>
 
+        <!-- Pied de page -->
+        <div class="card">
+            <div class="card-header">&#128221; Pied de page</div>
+            <div class="card-body">
+                <p class="hint" style="margin-bottom:14px;">
+                    Texte affiché à côté du logo, en bas de chaque document. Laissez vide pour garder
+                    le pied de page standard. Le changement s'applique aussi aux documents déjà créés.
+                    {{ footer_max_chars }} caractères et {{ footer_max_lines }} lignes maximum.
+                </p>
+                <div class="grid">
+                    {% for key, label in footer_fields.items() %}
+                    <div class="form-group full">
+                        <label for="{{ key }}">{{ label }}</label>
+                        <textarea name="{{ key }}" id="{{ key }}" class="footer-text" rows="4"
+                                  maxlength="{{ footer_max_chars }}"
+                                  placeholder="Vide = pied de page standard">{{ company[key] }}</textarea>
+                        <button type="button" class="btn-footer-std" onclick="useStandardFooter('{{ key }}')">Copier le texte standard pour le modifier</button>
+                        <div class="footer-std" id="std-{{ key }}" aria-hidden="true">
+                            {% set footer_standard = true %}{% set footer_kind = key[7:] %}{% include "_footer_text.html" %}
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
         <div class="actions">
             <a href="/" class="btn btn-cancel">Annuler</a>
             <button type="submit" class="btn btn-save">&#128190; Enregistrer</button>
@@ -428,5 +461,27 @@
 
 </main>
 
+<script>
+const FOOTER_MAX_LINES = {{ footer_max_lines }};
+
+function checkFooterLines(area) {
+    const lines = area.value.trim().split('\n').length;
+    area.setCustomValidity(lines > FOOTER_MAX_LINES
+        ? FOOTER_MAX_LINES + ' lignes maximum (actuellement ' + lines + ').' : '');
+}
+
+function useStandardFooter(key) {
+    const area = document.getElementById(key);
+    if (area.value.trim() && !confirm('Remplacer le texte actuel par le texte standard ?')) return;
+    area.value = document.getElementById('std-' + key).innerText
+        .split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+    checkFooterLines(area);
+    area.focus();
+}
+
+document.querySelectorAll('.footer-text').forEach(area => {
+    area.addEventListener('input', () => checkFooterLines(area));
+});
+</script>
 </body>
 </html>

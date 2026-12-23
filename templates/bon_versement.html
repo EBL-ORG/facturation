@@ -607,11 +607,7 @@
     <div class="footer">
         <div class="footer-logo">{% if company.logo_footer or company.logo %}<img src="/logo/footer" alt="Logo {{ company.name }}" style="width: {{ company.logo_footer_size }}px">{% else %}{{ company.name[:1] }}{% endif %}</div>
         <div class="footer-content">
-            {{ company.name }}
-            {% if company.address %} &mdash; {{ company.address | replace('\n', ', ') }}{% endif %}
-            {% if company.phone %} &mdash; Tel : {{ company.phone }}{% endif %}
-            {% if company.email %} &mdash; {{ company.email }}{% endif %}
-            {% if company.website %} &mdash; {{ company.website }}{% endif %}
+            {% set footer_kind = "bv" %}{% include "_footer_text.html" %}
         </div>
     </div>
 
@@ -1120,7 +1116,7 @@ async function downloadPDF() {
         margin: 0,
         filename: `BonVersement-${BV_NUM}.pdf`,
         image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, logging: false },
+        html2canvas: { scale: 2, useCORS: true, logging: false, scrollX: 0, scrollY: 0 },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
         pagebreak: { mode: [] }
     };
